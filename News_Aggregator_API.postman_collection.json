@@ -1,0 +1,310 @@
+{
+	"info": {
+		"_postman_id": "a9f3e2c1-4b5a-4d8e-9f1c-2a3b4c5d6e7f",
+		"name": "News Aggregator API",
+		"description": "Complete API collection for the News Aggregator application with Elasticsearch, Redis caching, and Kafka streaming.\n\nBase URL: http://localhost:8000/api",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+	},
+	"item": [
+		{
+			"name": "Articles",
+			"item": [
+				{
+					"name": "Search Articles",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/articles/search?q=technology&page=1&per_page=15",
+							"host": ["{{base_url}}"],
+							"path": ["articles", "search"],
+							"query": [
+								{
+									"key": "q",
+									"value": "technology",
+									"description": "Search query (searches in title, description, content)"
+								},
+								{
+									"key": "page",
+									"value": "1",
+									"description": "Page number (default: 1)"
+								},
+								{
+									"key": "per_page",
+									"value": "15",
+									"description": "Results per page (min: 1, max: 100, default: 15)"
+								},
+								{
+									"key": "category",
+									"value": "technology",
+									"description": "Filter by category (optional)",
+									"disabled": true
+								},
+								{
+									"key": "source",
+									"value": "newsapi",
+									"description": "Filter by source (optional)",
+									"disabled": true
+								},
+								{
+									"key": "author",
+									"value": "John Doe",
+									"description": "Filter by author (optional)",
+									"disabled": true
+								},
+								{
+									"key": "date_from",
+									"value": "2025-10-01",
+									"description": "Filter from date (YYYY-MM-DD, optional)",
+									"disabled": true
+								},
+								{
+									"key": "date_to",
+									"value": "2025-10-12",
+									"description": "Filter to date (YYYY-MM-DD, optional)",
+									"disabled": true
+								}
+							]
+						},
+						"description": "Full-text search across articles using Elasticsearch. Searches in title, description, and content fields. Results are cached in Redis for 5 minutes.\n\n**Features:**\n- Multi-field search (title, description, content)\n- Pagination support\n- Optional filters (category, source, author, date range)\n- Redis caching\n- Elasticsearch powered"
+					},
+					"response": []
+				},
+				{
+					"name": "Get All Articles (Latest)",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/articles/search?page=1&per_page=20",
+							"host": ["{{base_url}}"],
+							"path": ["articles", "search"],
+							"query": [
+								{
+									"key": "page",
+									"value": "1"
+								},
+								{
+									"key": "per_page",
+									"value": "20"
+								}
+							]
+						},
+						"description": "Get latest articles without search query. Returns articles ordered by published_at descending."
+					},
+					"response": []
+				},
+				{
+					"name": "Get Article by ID",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/articles/{{article_id}}",
+							"host": ["{{base_url}}"],
+							"path": ["articles", "{{article_id}}"],
+							"variable": [
+								{
+									"key": "article_id",
+									"value": "1",
+									"description": "Article ID"
+								}
+							]
+						},
+						"description": "Retrieve a single article by its ID. Checks Redis cache first, then Elasticsearch, finally falls back to database.\n\n**Features:**\n- Tri-layer caching strategy\n- View count tracking\n- Hot articles ranking\n- 15-minute Redis cache"
+					},
+					"response": []
+				},
+				{
+					"name": "Get Hot/Trending Articles",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/articles/hot",
+							"host": ["{{base_url}}"],
+							"path": ["articles", "hot"]
+						},
+						"description": "Get trending articles based on view counts. Returns top 20 most viewed articles.\n\n**Features:**\n- Real-time view tracking with Redis\n- Falls back to latest articles if no views\n- 10-minute cache for hot articles"
+					},
+					"response": []
+				},
+				{
+					"name": "Get Articles by Category",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/articles/category/{{category}}?page=1&per_page=15",
+							"host": ["{{base_url}}"],
+							"path": ["articles", "category", "{{category}}"],
+							"query": [
+								{
+									"key": "page",
+									"value": "1"
+								},
+								{
+									"key": "per_page",
+									"value": "15"
+								}
+							],
+							"variable": [
+								{
+									"key": "category",
+									"value": "technology",
+									"description": "Category slug (e.g., technology, business, sports, health, science, entertainment, general)"
+								}
+							]
+						},
+						"description": "Get all articles from a specific category with pagination.\n\n**Available Categories:**\n- technology\n- business\n- sports\n- health\n- science\n- entertainment\n- general\n- politics\n- world\n- us"
+					},
+					"response": []
+				},
+				{
+					"name": "Get Articles by Source",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/articles/source/{{source}}?page=1&per_page=15",
+							"host": ["{{base_url}}"],
+							"path": ["articles", "source", "{{source}}"],
+							"query": [
+								{
+									"key": "page",
+									"value": "1"
+								},
+								{
+									"key": "per_page",
+									"value": "15"
+								}
+							],
+							"variable": [
+								{
+									"key": "source",
+									"value": "newsapi",
+									"description": "Source slug (e.g., newsapi, guardian, new-york-times)"
+								}
+							]
+						},
+						"description": "Get all articles from a specific news source with pagination."
+					},
+					"response": []
+				}
+			],
+			"description": "Article retrieval endpoints with Elasticsearch search, Redis caching, and pagination support."
+		},
+		{
+			"name": "Categories",
+			"item": [
+				{
+					"name": "Get All Categories",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/categories",
+							"host": ["{{base_url}}"],
+							"path": ["categories"]
+						},
+						"description": "Get a list of all available article categories."
+					},
+					"response": []
+				}
+			],
+			"description": "Category management endpoints"
+		},
+		{
+			"name": "Sources",
+			"item": [
+				{
+					"name": "Get All Sources",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/sources",
+							"host": ["{{base_url}}"],
+							"path": ["sources"]
+						},
+						"description": "Get a list of all available news sources."
+					},
+					"response": []
+				}
+			],
+			"description": "News source management endpoints"
+		},
+		{
+			"name": "Statistics & Aggregations",
+			"item": [
+				{
+					"name": "Get Aggregations (Stats)",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/articles/aggregations",
+							"host": ["{{base_url}}"],
+							"path": ["articles", "aggregations"]
+						},
+						"description": "Get statistical aggregations from Elasticsearch:\n\n**Returns:**\n- Articles by category (top 20)\n- Articles by source (top 20)\n- Articles by author (top 10)\n\n**Cached for 1 hour**"
+					},
+					"response": []
+				}
+			],
+			"description": "Statistical data and aggregations from Elasticsearch"
+		},
+		{
+			"name": "Health & Monitoring",
+			"item": [
+				{
+					"name": "API Health Check",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/health",
+							"host": ["{{base_url}}"],
+							"path": ["health"]
+						},
+						"description": "Check if the API is running and responsive."
+					},
+					"response": []
+				}
+			],
+			"description": "Health checks and monitoring endpoints"
+		}
+	],
+	"event": [
+		{
+			"listen": "prerequest",
+			"script": {
+				"type": "text/javascript",
+				"exec": [
+					""
+				]
+			}
+		},
+		{
+			"listen": "test",
+			"script": {
+				"type": "text/javascript",
+				"exec": [
+					""
+				]
+			}
+		}
+	],
+	"variable": [
+		{
+			"key": "base_url",
+			"value": "http://localhost:8000/api",
+			"type": "string"
+		},
+		{
+			"key": "article_id",
+			"value": "1",
+			"type": "string"
+		}
+	]
+}

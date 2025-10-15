@@ -1,0 +1,347 @@
+version: '3.8'
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: ./infra/docker/php/Dockerfile
+      args:
+        UID: ${UID:-1000}
+        GID: ${GID:-1000}
+      target: ${APP_BUILD_TARGET:-development}
+    image: news_aggregator_app:latest
+    container_name: news_aggregator_app
+    restart: unless-stopped
+    working_dir: /workspace
+    volumes:
+      - type: bind
+        source: ./src
+        target: /workspace
+    networks:
+      - news_aggregator_network
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    environment:
+      - DB_CONNECTION=pgsql
+      - DB_HOST=db
+      - DB_PORT=5432
+      - DB_DATABASE=news_aggregator
+      - DB_USERNAME=laravel_user
+      - DB_PASSWORD=laravel_password
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - KAFKA_BROKERS=kafka:9092
+      - ELASTICSEARCH_HOSTS=elasticsearch:9200
+    healthcheck:
+      test: ["CMD-SHELL", "bash -lc 'ss -ltnp 2>/dev/null | grep \":9000\" >/dev/null && exit 0 || (php -v >/dev/null 2>&1 && exit 0) || exit 1'"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+
+  web:
+    build:
+      context: .
+      dockerfile: ./infra/docker/nginx/Dockerfile
+    container_name: news_aggregator_web
+    restart: unless-stopped
+    ports:
+      - target: 80
+        published: ${WEB_PUBLISHED_PORT:-8000}
+        protocol: tcp
+        mode: host
+    volumes:
+      - type: bind
+        source: ./src
+        target: /workspace
+    networks:
+      - news_aggregator_network
+    depends_on:
+      app:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:80/"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+
+  db:
+    image: postgres:16-alpine
+    container_name: news_aggregator_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: news_aggregator
+      POSTGRES_USER: laravel_user
+      POSTGRES_PASSWORD: laravel_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    networks:
+      - news_aggregator_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U laravel_user -d news_aggregator"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: news_aggregator_redis
+    restart: unless-stopped
+    ports:
+      - "6380:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - news_aggregator_network
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    container_name: news_aggregator_zookeeper
+    restart: unless-stopped
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    ports:
+      - "2181:2181"
+    volumes:
+      - zookeeper_data:/var/lib/zookeeper/data
+      - zookeeper_logs:/var/lib/zookeeper/log
+    networks:
+      - news_aggregator_network
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: news_aggregator_kafka
+    restart: unless-stopped
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+      - "9093:9093"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:9093
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_LOG_RETENTION_HOURS: 168
+      KAFKA_LOG_SEGMENT_BYTES: 1073741824
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    networks:
+      - news_aggregator_network
+    healthcheck:
+      test: ["CMD", "kafka-topics", "--bootstrap-server", "localhost:9092", "--list"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.10.0
+    container_name: news_aggregator_elasticsearch
+    restart: unless-stopped
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - "ES_JAVA_OPTS=-Xms1g -Xmx1g"
+      - bootstrap.memory_lock=true
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    ports:
+      - "9200:9200"
+      - "9300:9300"
+    volumes:
+      - elasticsearch_data:/usr/share/elasticsearch/data
+    networks:
+      - news_aggregator_network
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:9200/_cluster/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  kafka-consumer:
+    image: news_aggregator_app:latest
+    container_name: news_aggregator_kafka_consumer
+    restart: unless-stopped
+    working_dir: /workspace
+    volumes:
+      - type: bind
+        source: ./src
+        target: /workspace
+    networks:
+      - news_aggregator_network
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      - DB_CONNECTION=pgsql
+      - DB_HOST=db
+      - DB_PORT=5432
+      - DB_DATABASE=news_aggregator
+      - DB_USERNAME=laravel_user
+      - DB_PASSWORD=laravel_password
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - KAFKA_BROKERS=kafka:9092
+      - ELASTICSEARCH_HOSTS=elasticsearch:9200
+    command: >
+      sh -c '
+      echo "Waiting for composer autoload...";
+      while [ ! -f /workspace/vendor/autoload.php ]; do
+        echo "Waiting for composer dependencies...";
+        sleep 5;
+      done;
+      echo "Composer autoload found! Starting kafka consumer...";
+      php artisan kafka:consume
+      '
+
+  queue-worker-1:
+    image: news_aggregator_app:latest
+    container_name: news_aggregator_queue_worker_1
+    restart: unless-stopped
+    working_dir: /workspace
+    volumes:
+      - type: bind
+        source: ./src
+        target: /workspace
+    networks:
+      - news_aggregator_network
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      - DB_CONNECTION=pgsql
+      - DB_HOST=db
+      - DB_PORT=5432
+      - DB_DATABASE=news_aggregator
+      - DB_USERNAME=laravel_user
+      - DB_PASSWORD=laravel_password
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - KAFKA_BROKERS=kafka:9092
+      - ELASTICSEARCH_HOSTS=elasticsearch:9200
+    command: >
+      sh -c '
+      echo "Waiting for composer autoload...";
+      while [ ! -f /workspace/vendor/autoload.php ]; do
+        echo "Waiting for composer dependencies...";
+        sleep 5;
+      done;
+      echo "Composer autoload found! Starting queue worker 1...";
+      php artisan queue:work redis --queue=high,default,low --sleep=3 --tries=3 --max-time=3600
+      '
+
+  queue-worker-2:
+    image: news_aggregator_app:latest
+    container_name: news_aggregator_queue_worker_2
+    restart: unless-stopped
+    working_dir: /workspace
+    volumes:
+      - type: bind
+        source: ./src
+        target: /workspace
+    networks:
+      - news_aggregator_network
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      - DB_CONNECTION=pgsql
+      - DB_HOST=db
+      - DB_PORT=5432
+      - DB_DATABASE=news_aggregator
+      - DB_USERNAME=laravel_user
+      - DB_PASSWORD=laravel_password
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - KAFKA_BROKERS=kafka:9092
+      - ELASTICSEARCH_HOSTS=elasticsearch:9200
+    command: >
+      sh -c '
+      echo "Waiting for composer autoload...";
+      while [ ! -f /workspace/vendor/autoload.php ]; do
+        echo "Waiting for composer dependencies...";
+        sleep 5;
+      done;
+      echo "Composer autoload found! Starting queue worker 2...";
+      php artisan queue:work redis --queue=high,default,low --sleep=3 --tries=3 --max-time=3600
+      '
+
+  scheduler:
+    image: news_aggregator_app:latest
+    container_name: news_aggregator_scheduler
+    restart: unless-stopped
+    working_dir: /workspace
+    volumes:
+      - type: bind
+        source: ./src
+        target: /workspace
+    networks:
+      - news_aggregator_network
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      - DB_CONNECTION=pgsql
+      - DB_HOST=db
+      - DB_PORT=5432
+      - DB_DATABASE=news_aggregator
+      - DB_USERNAME=laravel_user
+      - DB_PASSWORD=laravel_password
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - KAFKA_BROKERS=kafka:9092
+      - ELASTICSEARCH_HOSTS=elasticsearch:9200
+    command: >
+      sh -c '
+      echo "Waiting for composer autoload...";
+      while [ ! -f /workspace/vendor/autoload.php ]; do
+        echo "Waiting for composer dependencies...";
+        sleep 5;
+      done;
+      echo "Composer autoload found! Starting scheduler...";
+      while true; do
+        php artisan schedule:run --verbose --no-interaction &
+        sleep 60;
+      done
+      '
+
+networks:
+  news_aggregator_network:
+    driver: bridge
+
+volumes:
+  db_data:
+    driver: local
+  redis_data:
+    driver: local
+  zookeeper_data:
+    driver: local
+  zookeeper_logs:
+    driver: local
+  kafka_data:
+    driver: local
+  elasticsearch_data:
+    driver: local
